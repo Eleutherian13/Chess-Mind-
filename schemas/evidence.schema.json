@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chessmind.example/schemas/evidence.schema.json",
+  "title": "ChessMind Evidence Node",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["evidence_id", "owner_id", "node_type", "source_type", "payload", "created_at"],
+  "properties": {
+    "evidence_id": {"type": "string", "format": "uuid"},
+    "owner_id": {"type": "string", "format": "uuid"},
+    "node_type": {"enum": ["POSITION", "MOVE", "LINE", "ENGINE_RESULT", "BOARD_FEATURE", "TACTICAL_FEATURE", "STRUCTURAL_FEATURE", "CLAIM", "CONCEPT", "HISTORICAL_EXAMPLE", "USER_INTENT"]},
+    "source_type": {"enum": ["CHESS_RULES", "STOCKFISH", "FEATURE_EXTRACTOR", "LLM_DRAFT", "USER_REPORTED", "EXTERNAL_DATABASE", "HUMAN_REVIEW"]},
+    "source_ref": {"type": ["string", "null"]},
+    "version": {"type": ["string", "null"]},
+    "payload": {"type": "object"},
+    "created_at": {"type": "string", "format": "date-time"}
+  }
+}

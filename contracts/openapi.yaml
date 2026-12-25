@@ -1,0 +1,467 @@
+openapi: 3.1.0
+info:
+  title: ChessMind API
+  version: 1.0.0
+  description: Initial contract for ChessMind Release 1 and planned later-release routes.
+servers:
+  - url: https://api.example.com
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/health:
+    get:
+      security: []
+      summary: Health check
+      responses:
+        '200':
+          description: API healthy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+  /api/v1/games/import:
+    post:
+      summary: Import a PGN game
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pgn, source]
+              properties:
+                pgn: { type: string, minLength: 1, maxLength: 2000000 }
+                source: { type: string, enum: [manual_upload, pasted_text, sample, lichess, chess_com] }
+                display_name: { type: [string, 'null'], maxLength: 120 }
+                provider_game_id: { type: [string, 'null'], maxLength: 200 }
+      responses:
+        '201':
+          description: Game imported
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GameImportResult' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '413': { $ref: '#/components/responses/UploadTooLarge' }
+  /api/v1/positions:
+    post:
+      summary: Create a standalone FEN position
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fen]
+              properties:
+                fen: { type: string, maxLength: 200 }
+      responses:
+        '201': { description: Position created }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/games:
+    get:
+      summary: List current user's games
+      parameters:
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - in: query
+          name: cursor
+          schema: { type: string }
+      responses:
+        '200': { description: Owner-scoped game page }
+  /api/v1/games/{game_id}:
+    get:
+      summary: Get game and move list
+      parameters:
+        - $ref: '#/components/parameters/GameId'
+      responses:
+        '200': { description: Game retrieved }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/games/{game_id}/positions/{ply}:
+    get:
+      summary: Retrieve position at a ply
+      parameters:
+        - $ref: '#/components/parameters/GameId'
+        - in: path
+          name: ply
+          required: true
+          schema: { type: integer, minimum: 0 }
+      responses:
+        '200': { description: Position context retrieved }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/analysis/jobs:
+    post:
+      summary: Submit asynchronous analysis
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: { type: string, minLength: 8, maxLength: 160 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [position_id, profile]
+              properties:
+                position_id: { type: string, format: uuid }
+                branch_id: { type: [string, 'null'], format: uuid }
+                profile: { type: string, enum: [QUICK, STANDARD, DEEP] }
+                multipv: { type: integer, minimum: 1, maximum: 5, default: 3 }
+                candidate_moves_uci:
+                  type: array
+                  maxItems: 5
+                  items: { type: string, pattern: '^[a-h][1-8][a-h][1-8][qrbn]?$' }
+      responses:
+        '202':
+          description: Job accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalysisJobAccepted' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/analysis/jobs/{job_id}:
+    get:
+      summary: Get job status
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      responses:
+        '200':
+          description: Job state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalysisJobStatus' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      summary: Request job cancellation
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      responses:
+        '202': { description: Cancellation requested }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/analysis/jobs/{job_id}/events:
+    get:
+      summary: Subscribe to analysis job events using Server-Sent Events
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      responses:
+        '200':
+          description: Text event stream containing state changes and non-sensitive progress stages
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/analysis/runs/{analysis_id}:
+    get:
+      summary: Get completed analysis and candidate lines
+      parameters:
+        - $ref: '#/components/parameters/AnalysisId'
+      responses:
+        '200': { description: Analysis retrieved }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/analysis/runs/{analysis_id}/explanations:
+    post:
+      summary: Generate an explanation from validated evidence
+      parameters:
+        - $ref: '#/components/parameters/AnalysisId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [teaching_level]
+              properties:
+                teaching_level: { type: string, enum: [BEGINNER, INTERMEDIATE, ADVANCED] }
+                question: { type: [string, 'null'], maxLength: 2000 }
+      responses:
+        '200': { description: Validated explanation }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/analysis/runs/{analysis_id}/evidence:
+    get:
+      summary: Retrieve evidence graph slice
+      parameters:
+        - $ref: '#/components/parameters/AnalysisId'
+      responses:
+        '200': { description: Evidence nodes and edges }
+  /api/v1/branches:
+    post:
+      summary: Create a counterfactual branch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [root_position_id, label]
+              properties:
+                root_position_id: { type: string, format: uuid }
+                parent_branch_id: { type: [string, 'null'], format: uuid }
+                first_move_uci: { type: [string, 'null'] }
+                label: { type: string, maxLength: 120 }
+      responses:
+        '201': { description: Branch created }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/branches/{branch_id}:
+    get:
+      summary: Retrieve branch tree and current position
+      parameters:
+        - in: path
+          name: branch_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Branch and current position retrieved }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/branches/{branch_id}/moves:
+    post:
+      summary: Append a legal move to a branch
+      parameters:
+        - in: path
+          name: branch_id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [move_uci]
+              properties:
+                move_uci: { type: string, pattern: '^[a-h][1-8][a-h][1-8][qrbn]?$' }
+      responses:
+        '201': { description: Move appended }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/branches/{branch_id}/analysis:
+    post:
+      summary: Analyse branch current position
+      parameters:
+        - in: path
+          name: branch_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '202': { description: Analysis job accepted }
+  /api/v1/coach/sessions:
+    post:
+      summary: Create position-scoped coach session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [position_id]
+              properties:
+                position_id: { type: string, format: uuid }
+                branch_id: { type: [string, 'null'], format: uuid }
+                mode: { type: string, enum: [DIRECT, SOCRATIC], default: DIRECT }
+                teaching_level: { type: string, enum: [BEGINNER, INTERMEDIATE, ADVANCED], default: INTERMEDIATE }
+      responses:
+        '201': { description: Coach session created }
+  /api/v1/coach/sessions/{session_id}/messages:
+    post:
+      summary: Send a context-aware coach message
+      parameters:
+        - in: path
+          name: session_id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: { type: string, minLength: 1, maxLength: 4000 }
+                context_version: { type: integer, minimum: 1 }
+      responses:
+        '200': { description: Coach response with evidence references }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/learning/notes:
+    post:
+      summary: Save a private learning note
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [position_id, body]
+              properties:
+                position_id: { type: string, format: uuid }
+                branch_id: { type: [string, 'null'], format: uuid }
+                body: { type: string, minLength: 1, maxLength: 3000 }
+                evidence_ids: { type: array, items: { type: string, format: uuid } }
+      responses:
+        '201': { description: Note saved }
+    get:
+      summary: List private learning notes
+      responses:
+        '200': { description: Notes listed }
+  /api/v1/learning/notes/{note_id}:
+    patch:
+      summary: Update a private learning note
+      parameters:
+        - in: path
+          name: note_id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                body: { type: string, minLength: 1, maxLength: 3000 }
+                evidence_ids: { type: array, items: { type: string, format: uuid } }
+      responses:
+        '200': { description: Note updated }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      summary: Delete a private learning note
+      parameters:
+        - in: path
+          name: note_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204': { description: Note deleted }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/privacy/export:
+    post:
+      summary: Request an export of the current user's data
+      responses:
+        '202': { description: Export request accepted }
+  /api/v1/privacy/account-data:
+    delete:
+      summary: Request deletion of the current user's data
+      responses:
+        '202': { description: Deletion request accepted for processing }
+  /api/v1/learning/move-confidence:
+    post:
+      summary: Record confidence before engine analysis is revealed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [game_id, position_id, move_uci, confidence_level]
+              properties:
+                game_id: { type: string, format: uuid }
+                position_id: { type: string, format: uuid }
+                move_uci: { type: string, pattern: '^[a-h][1-8][a-h][1-8][qrbn]?$' }
+                confidence_level: { type: integer, minimum: 1, maximum: 5 }
+                rationale: { type: [string, 'null'], maxLength: 1200 }
+      responses:
+        '201': { description: Confidence record saved }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /api/v1/learning/daily-insight:
+    get:
+      summary: Retrieve one current evidence-backed learning recommendation
+      responses:
+        '200': { description: Daily insight or no insight available }
+  /api/v1/positions/compare:
+    post:
+      summary: Compare two positions and return validated changes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [before_position_id, after_position_id]
+              properties:
+                before_position_id: { type: string, format: uuid }
+                after_position_id: { type: string, format: uuid }
+      responses:
+        '200': { description: Verified position differences }
+  /api/v1/games/{game_id}/time-management:
+    get:
+      summary: Analyse clock metadata when present and reliable
+      parameters:
+        - $ref: '#/components/parameters/GameId'
+      responses:
+        '200': { description: Clock data analysis or explicit insufficient-data result }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    GameId:
+      in: path
+      name: game_id
+      required: true
+      schema: { type: string, format: uuid }
+    JobId:
+      in: path
+      name: job_id
+      required: true
+      schema: { type: string, format: uuid }
+    AnalysisId:
+      in: path
+      name: analysis_id
+      required: true
+      schema: { type: string, format: uuid }
+  schemas:
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok] }
+    GameImportResult:
+      type: object
+      required: [game_id, status, ply_count, warnings, source]
+      properties:
+        game_id: { type: string, format: uuid }
+        status: { type: string, enum: [IMPORTED] }
+        ply_count: { type: integer, minimum: 0 }
+        warnings: { type: array, items: { type: string } }
+        source: { type: string }
+    AnalysisJobAccepted:
+      type: object
+      required: [job_id, status, status_url]
+      properties:
+        job_id: { type: string, format: uuid }
+        status: { type: string, enum: [QUEUED] }
+        status_url: { type: string }
+        events_url: { type: string }
+    AnalysisJobStatus:
+      type: object
+      required: [job_id, status, updated_at]
+      properties:
+        job_id: { type: string, format: uuid }
+        status: { type: string, enum: [QUEUED, RUNNING, PARTIAL, CANCEL_REQUESTED, SUCCEEDED, FAILED, CANCELLED] }
+        stage: { type: [string, 'null'] }
+        progress_percent: { type: [integer, 'null'], minimum: 0, maximum: 100 }
+        analysis_id: { type: [string, 'null'], format: uuid }
+        updated_at: { type: string, format: date-time }
+  responses:
+    ValidationError:
+      description: Domain validation error
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error:
+                type: object
+                required: [code, message, request_id]
+                properties:
+                  code: { type: string }
+                  message: { type: string }
+                  request_id: { type: string }
+                  details: { type: object }
+    UploadTooLarge:
+      description: Input exceeds configured limit
+    NotFound:
+      description: Resource not found or not owned by current user
+    Conflict:
+      description: Resource state or idempotency conflict
